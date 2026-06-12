@@ -40,3 +40,10 @@ Thumbs.db
 *.njsproj
 *.sln
 *.sw?
+
+# Ignored Workspace Files
+docker-logs-2026-06-12T17-02-22.413Z.csv
+memory.md
+server-setup-guide.md
+
+
