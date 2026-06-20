@@ -1,117 +1,88 @@
-version: '3.8'
+version: '3.9'
 
 services:
-
-  # ── PostgreSQL Database ──────────────────────────────
   postgres:
-    image: postgres:15-alpine
-    container_name: uptime_postgres
-    restart: always
+    image: postgres:16-alpine
+    container_name: hornet-postgres
+    restart: unless-stopped
     environment:
-      POSTGRES_USER: uptime_user
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_this_password_123}
-      POSTGRES_DB: uptime_monitor
+      POSTGRES_DB: hornet
+      POSTGRES_USER: hornet
+      POSTGRES_PASSWORD: hornet_secret
+    ports:
+      - "5432:5432"
     volumes:
-      - ./data/postgres:/var/lib/postgresql/data
-    networks:
-      - app_network
+      - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U uptime_user -d uptime_monitor"]
+      test: ["CMD-SHELL", "pg_isready -U hornet"]
       interval: 10s
       timeout: 5s
       retries: 5
 
-  # ── Redis (BullMQ Queue) ─────────────────────────────
   redis:
     image: redis:7-alpine
-    container_name: uptime_redis
-    restart: always
-    command: redis-server --appendonly yes
+    container_name: hornet-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
     volumes:
-      - ./data/redis:/data
-    networks:
-      - app_network
+      - redis_data:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
       timeout: 5s
       retries: 5
 
-  # ── Backend API ──────────────────────────────────────
-  backend:
-    build: ./backend
-    container_name: uptime_backend
-    restart: always
-    environment:
-      NODE_ENV: production
-      DATABASE_URL: ${DATABASE_URL:-postgresql://uptime_user:change_this_password_123@postgres:5432/uptime_monitor}
-      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
-      JWT_SECRET: ${JWT_SECRET:-change_this_jwt_secret_456}
-      FRONTEND_URL: ${FRONTEND_URL:-http://localhost}
-      PORT: 4000
-      SMTP_HOST: ${SMTP_HOST:-smtp.gmail.com}
-      SMTP_PORT: ${SMTP_PORT:-587}
-      SMTP_USER: ${SMTP_USER:-your_email@gmail.com}
-      SMTP_PASS: ${SMTP_PASS:-your_gmail_app_password}
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    networks:
-      - app_network
-
-  # ── Worker (URL Checker) ─────────────────────────────
-  worker:
-    build: ./worker
-    container_name: uptime_worker
-    restart: always
-    environment:
-      DATABASE_URL: ${DATABASE_URL:-postgresql://uptime_user:change_this_password_123@postgres:5432/uptime_monitor}
-      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
-      SMTP_HOST: ${SMTP_HOST:-smtp.gmail.com}
-      SMTP_PORT: ${SMTP_PORT:-587}
-      SMTP_USER: ${SMTP_USER:-your_email@gmail.com}
-      SMTP_PASS: ${SMTP_PASS:-your_gmail_app_password}
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    networks:
-      - app_network
-
-  # ── Frontend ─────────────────────────────────────────
-  frontend:
-    build: ./frontend
-    container_name: uptime_frontend
-    restart: always
-    environment:
-      NEXT_PUBLIC_API_URL: http://localhost/api
-    depends_on:
-      - backend
-    networks:
-      - app_network
-
-  # ── Nginx (Reverse Proxy) ────────────────────────────
-  nginx:
-    image: nginx:alpine
-    container_name: uptime_nginx
-    restart: always
+  caddy:
+    image: caddy:2-alpine
+    container_name: hornet-caddy
+    restart: unless-stopped
     ports:
       - "80:80"
       - "443:443"
     volumes:
-      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
-      # Uncomment in production for Let's Encrypt SSL
-      # - /etc/letsencrypt:/etc/letsencrypt:ro
-      # - /var/www/certbot:/var/www/certbot:ro
+      - ./Caddyfile:/etc/caddy/Caddyfile
+      - caddy_data:/data
+      - caddy_config:/config
     depends_on:
-      - frontend
-      - backend
-    networks:
-      - app_network
+      - api
+      - web
 
-networks:
-  app_network:
-    driver: bridge
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    container_name: hornet-api
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://hornet:hornet_secret@postgres:5432/hornet
+      REDIS_URL: redis://redis:6379
+      APP_URL: ${APP_URL:-http://localhost}
+      SECRET_KEY: ${SECRET_KEY}
+    ports:
+      - "3001:3001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    container_name: hornet-web
+    restart: unless-stopped
+    environment:
+      NEXT_PUBLIC_API_URL: ${APP_URL:-http://localhost}/api
+    ports:
+      - "3000:3000"
+    depends_on:
+      - api
+
+volumes:
+  postgres_data:
+  redis_data:
+  caddy_data:
+  caddy_config:
